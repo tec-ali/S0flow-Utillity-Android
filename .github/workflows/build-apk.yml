@@ -24,11 +24,14 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Generate Gradle Wrapper & Build Debug APK
+      - name: Build Debug APK
         working-directory: ScooterControlAndroid
         run: |
-          gradle wrapper --gradle-version 8.10.2
-          ./gradlew assembleDebug
+          if [ ! -f ./gradlew ]; then
+            gradle wrapper
+          fi
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --no-daemon
 
       - name: Collect APK
         run: |

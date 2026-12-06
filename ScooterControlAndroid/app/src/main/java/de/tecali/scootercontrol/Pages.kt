@@ -1,0 +1,723 @@
+package de.tecali.scootercontrol
+
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+
+fun linkText(s: LinkState, de: Boolean): String = when (s) {
+  LinkState.OFFLINE -> tr(de, "Disconnected", "Getrennt")
+  LinkState.SCANNING -> tr(de, "Searching…", "Suche läuft…")
+  LinkState.CONNECTING -> tr(de, "Connecting…", "Verbinde…")
+  LinkState.CONNECTED -> tr(de, "Connected", "Verbunden")
+}
+
+fun locText(s: LocState, de: Boolean): String = when (s) {
+  LocState.STANDBY -> tr(de, "GPS ready", "GPS bereit")
+  LocState.ACTIVE -> tr(de, "GPS active", "GPS aktiv")
+  LocState.NO_PERMISSION -> tr(de, "No location permission, Bluetooth speed only", "Keine Standort-Freigabe, nur Bluetooth-Tempo")
+  LocState.GPS_OFF -> tr(de, "Location is off, turn it on", "Standort ist aus, bitte einschalten")
+}
+
+fun noticeText(n: Notice, code: Int, de: Boolean): String = when (n) {
+  Notice.BT_OFF -> tr(de, "Bluetooth is off. Turn it on and search again.", "Bluetooth ist aus. Schalte es ein und suche erneut.")
+  Notice.NO_PERMISSION -> tr(de, "Permission missing. Allow Bluetooth and location in the app settings.", "Berechtigung fehlt. Erlaube Bluetooth und Standort in den App-Einstellungen.")
+  Notice.SCAN_FAILED -> tr(de, "Search failed (code $code).", "Suche fehlgeschlagen (Code $code).")
+  Notice.CONNECT_FAILED -> tr(
+    de,
+    "Could not connect (code $code). Move closer and check that the scooter is on and not connected to another phone.",
+    "Verbindung fehlgeschlagen (Code $code). Geh näher ran und prüfe, ob der Scooter an ist und nicht mit einem anderen Handy verbunden ist.",
+  )
+  Notice.LINK_LOST -> tr(de, "Connection lost (code $code).", "Verbindung abgebrochen (Code $code).")
+  Notice.NO_CHARACTERISTIC -> tr(de, "Connected, but no writable characteristic found.", "Verbunden, aber keine beschreibbare Characteristic gefunden.")
+}
+
+private fun launch(context: Context, intent: Intent) {
+  try {
+    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+  } catch (e: Exception) {
+  }
+}
+
+fun openAppSettings(context: Context) {
+  launch(context, Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
+}
+
+fun openBluetoothSettings(context: Context) {
+  launch(context, Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+}
+
+@Composable
+private fun PageColumn(content: @Composable () -> Unit) {
+  Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { content() }
+}
+
+@Composable
+fun HomePage(ctrl: ScooterController, de: Boolean, go: (Page) -> Unit) {
+  val p = LocalPalette.current
+  PageColumn {
+    Reveal(0) {
+      val shape = RoundedCornerShape(18.dp)
+      Pressable(onClick = { go(Page.CONNECTION) }, modifier = Modifier.fillMaxWidth()) {
+        Row(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(shape)
+            .background(p.card)
+            .border(1.dp, p.line, shape)
+            .padding(16.dp),
+          horizontalArrangement = Arrangement.spacedBy(12.dp),
+          verticalAlignment = Alignment.CenterVertically,
+        ) {
+          StatusDot(
+            color = if (ctrl.ready) p.a else p.sub,
+            pulsing = ctrl.link == LinkState.SCANNING || ctrl.link == LinkState.CONNECTING,
+          )
+          Column(modifier = Modifier.weight(1f)) {
+            TText(linkText(ctrl.link, de), size = 16, weight = FontWeight.SemiBold)
+            TText(
+              if (ctrl.link == LinkState.OFFLINE) tr(de, "Tap to connect", "Tippen zum Verbinden") else (ctrl.deviceName ?: ""),
+              size = 13,
+              color = p.sub,
+              maxLines = 1,
+            )
+          }
+          TText("›", size = 22, color = p.sub)
+        }
+      }
+    }
+    Reveal(1) {
+      Card {
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+          SpeedGauge(speed = ctrl.speedKmh, limit = ctrl.limitValue, live = ctrl.ready)
+        }
+        AnimatedVisibility(visible = ctrl.rideActive, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+          val gps = ctrl.gpsKmh
+          TText(
+            "GPS " + (if (gps == null) "--" else fmt1(gps)) + " km/h",
+            modifier = Modifier.fillMaxWidth(),
+            size = 13,
+            color = p.sub,
+            align = TextAlign.Center,
+          )
+        }
+      }
+    }
+    Reveal(2) {
+      Card(title = tr(de, "Speed limit", "Tempolimit")) {
+        ValueSlider(
+          value = ctrl.limitValue,
+          min = SPEED_MIN,
+          max = SPEED_MAX,
+          enabled = ctrl.ready,
+          format = { v -> "$v km/h" },
+          onCommit = { v -> ctrl.setSpeedLimit(v) },
+          showBolt = true,
+        )
+        AnimatedContent(
+          targetState = Pair(ctrl.lastSentLimit, ctrl.sentTick),
+          transitionSpec = { (slideInVertically { h -> h } + fadeIn()) togetherWith fadeOut() },
+          label = "sent",
+        ) { pair ->
+          val v = pair.first
+          TText(
+            if (v == null) tr(de, "No limit sent yet", "Noch kein Limit gesendet") else tr(de, "Sent: ", "Gesendet: ") + v + " km/h",
+            size = 13,
+            color = if (v == null) p.sub else p.a,
+          )
+        }
+      }
+    }
+    Reveal(3) {
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        QuickTile(
+          icon = Icons.Filled.LocationOn,
+          title = "Cop Mode",
+          value = if (ctrl.rideActive) tr(de, "On", "An") else tr(de, "Off", "Aus"),
+          on = ctrl.rideActive,
+          modifier = Modifier.weight(1f),
+        ) { go(Page.COP) }
+        QuickTile(
+          icon = Icons.Filled.Settings,
+          title = tr(de, "Ride mode", "Fahrmodus"),
+          value = ctrl.lastMode ?: "–",
+          on = ctrl.lastMode != null,
+          modifier = Modifier.weight(1f),
+        ) { go(Page.MODES) }
+      }
+    }
+  }
+}
+
+@Composable
+private fun QuickTile(
+  icon: androidx.compose.ui.graphics.vector.ImageVector,
+  title: String,
+  value: String,
+  on: Boolean,
+  modifier: Modifier = Modifier,
+  onClick: () -> Unit,
+) {
+  val p = LocalPalette.current
+  val circle by animateColorAsState(if (on) p.a else p.a.copy(alpha = 0.12f), tween(250), label = "tile")
+  val shape = RoundedCornerShape(18.dp)
+  Pressable(onClick = onClick, modifier = modifier) {
+    Column(
+      modifier = Modifier
+        .fillMaxWidth()
+        .clip(shape)
+        .background(p.card)
+        .border(1.dp, p.line, shape)
+        .padding(14.dp),
+      verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+      Box(
+        modifier = Modifier.size(38.dp).clip(CircleShape).background(circle),
+        contentAlignment = Alignment.Center,
+      ) {
+        Icon(icon, if (on) Color.White else p.a, size = 18.dp)
+      }
+      TText(title, size = 13, color = p.sub)
+      TText(value, size = 18, weight = FontWeight.SemiBold, maxLines = 1)
+    }
+  }
+}
+
+@Composable
+fun ConnectionPage(ctrl: ScooterController, de: Boolean, onScan: () -> Unit) {
+  val p = LocalPalette.current
+  val link = ctrl.link
+  PageColumn {
+    Reveal(0) {
+      Card {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+          Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            AnimatedContent(
+              targetState = link,
+              transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+              label = "linkTitle",
+            ) { s -> TText(linkText(s, de), size = 20, weight = FontWeight.Bold) }
+            val name = ctrl.deviceName
+            if (name != null && link != LinkState.OFFLINE) TText(name, size = 14, color = p.sub, maxLines = 1)
+            if (link == LinkState.CONNECTING && ctrl.reconnectAttempt > 0) {
+              TText(tr(de, "Retry ", "Versuch ") + ctrl.reconnectAttempt + "/" + MAX_RECONNECT, size = 13, color = p.warn)
+            }
+          }
+          AnimatedVisibility(visible = link == LinkState.SCANNING, enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
+            RadarPulse(p.a)
+          }
+        }
+        when (link) {
+          LinkState.OFFLINE -> Btn(tr(de, "Search for scooter", "Scooter suchen"), onScan, icon = Icons.Filled.Search, primary = true)
+          LinkState.SCANNING -> Btn(tr(de, "Stop search", "Suche stoppen"), { ctrl.stopScan() }, icon = Icons.Filled.Close)
+          else -> Btn(tr(de, "Disconnect", "Trennen"), { ctrl.disconnect() }, icon = Icons.Filled.Close)
+        }
+        AnimatedVisibility(visible = ctrl.notice != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+          val n = ctrl.notice
+          if (n != null) NoticeBanner(ctrl, de, n)
+        }
+      }
+    }
+    if (link == LinkState.SCANNING || link == LinkState.OFFLINE) {
+      Reveal(1) {
+        Card(title = tr(de, "Devices", "Geräte")) {
+          if (ctrl.devices.isEmpty()) {
+            TText(
+              if (link == LinkState.SCANNING) tr(de, "Looking for devices… the scooter must be on.", "Suche Geräte… der Scooter muss an sein.")
+              else tr(de, "No devices yet. Start a search.", "Noch keine Geräte. Starte eine Suche."),
+              size = 14,
+              color = p.sub,
+            )
+          }
+          for (d in ctrl.devices) {
+            key(d.address) { DeviceRow(d, de) { ctrl.connect(d) } }
+          }
+        }
+      }
+    }
+    if (link == LinkState.CONNECTED && ctrl.charChoices.size > 1) {
+      Reveal(2) {
+        Card(title = tr(de, "Write characteristic", "Schreib-Characteristic")) {
+          ctrl.charChoices.chunked(3).forEach { rowItems ->
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+              rowItems.forEach { c ->
+                Btn(c.label, { ctrl.chooseChar(c.key) }, modifier = Modifier.weight(1f), selected = c.key == ctrl.selectedCharKey)
+              }
+              for (i in rowItems.size until 3) Box(Modifier.weight(1f))
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
+@Composable
+private fun DeviceRow(d: FoundDevice, de: Boolean, onClick: () -> Unit) {
+  val p = LocalPalette.current
+  val visible = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
+  AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(260)) + expandVertically()) {
+    Pressable(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+      Row(
+        modifier = Modifier
+          .fillMaxWidth()
+          .clip(RoundedCornerShape(12.dp))
+          .background(p.raised)
+          .padding(12.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+      ) {
+        Column(modifier = Modifier.weight(1f)) {
+          TText(d.name ?: tr(de, "Unnamed", "Ohne Name"), size = 16, weight = FontWeight.SemiBold, maxLines = 1)
+          TText(d.address, size = 12, color = p.sub, maxLines = 1)
+        }
+        TText(d.rssi.toString() + " dBm", size = 12, color = p.sub)
+        SignalBars(d.rssi)
+      }
+    }
+  }
+}
+
+@Composable
+private fun NoticeBanner(ctrl: ScooterController, de: Boolean, n: Notice) {
+  val p = LocalPalette.current
+  val context = LocalContext.current
+  Column(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(14.dp))
+      .background(p.warn.copy(alpha = 0.12f))
+      .padding(14.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      Icon(Icons.Filled.Warning, p.warn, size = 20.dp)
+      TText(noticeText(n, ctrl.noticeCode, de), size = 14)
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+      if (n == Notice.BT_OFF) Btn("Bluetooth", { openBluetoothSettings(context) }, fill = false)
+      if (n == Notice.NO_PERMISSION) Btn(tr(de, "Settings", "Einstellungen"), { openAppSettings(context) }, fill = false)
+      Btn("OK", { ctrl.notice = null }, fill = false)
+    }
+  }
+}
+
+@Composable
+fun CopPage(ctrl: ScooterController, de: Boolean, onStart: () -> Unit) {
+  val p = LocalPalette.current
+  val active = ctrl.rideActive
+  val moving = ctrl.isMoving
+  val circle by animateColorAsState(if (active) p.a else p.a.copy(alpha = 0.12f), tween(250), label = "copCircle")
+  val pop by animateFloatAsState(
+    if (active) 1.06f else 1f,
+    spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMediumLow),
+    label = "copPop",
+  )
+  PageColumn {
+    Reveal(0) {
+      Card {
+        Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
+          Box(
+            modifier = Modifier
+              .size(52.dp)
+              .graphicsLayer {
+                scaleX = pop
+                scaleY = pop
+              }
+              .clip(CircleShape)
+              .background(circle),
+            contentAlignment = Alignment.Center,
+          ) {
+            Icon(Icons.Filled.LocationOn, if (active) Color.White else p.a, size = 24.dp)
+          }
+          Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            AnimatedContent(
+              targetState = active,
+              transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
+              label = "copTitle",
+            ) { a -> TText(if (a) tr(de, "Active", "Aktiv") else tr(de, "Off", "Aus"), size = 22, weight = FontWeight.Bold) }
+            TText(tr(de, "Resets the limit when you stand still", "Setzt das Limit beim Stehenbleiben zurück"), size = 13, color = p.sub)
+          }
+        }
+        AnimatedVisibility(visible = active, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+          Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TText(locText(ctrl.locState, de), size = 13, color = if (ctrl.locState == LocState.ACTIVE) p.a else p.warn)
+            TText(
+              if (moving) tr(de, "Moving", "In Bewegung")
+              else tr(de, "Standing ", "Stillstand ") + ctrl.idleSeconds + " / " + ctrl.idleTimeoutSec + " s",
+              size = 16,
+              weight = FontWeight.SemiBold,
+            )
+            IdleBar(ctrl.idleSeconds.toFloat() / ctrl.idleTimeoutSec.coerceAtLeast(1).toFloat(), active = !moving)
+            TText("Position: " + ctrl.lastLocation, size = 12, color = p.sub)
+            if (!ctrl.ready) {
+              TText(
+                tr(de, "Scooter not connected, the limit cannot be reset.", "Scooter nicht verbunden, das Limit kann nicht zurückgesetzt werden."),
+                size = 13,
+                color = p.warn,
+              )
+            }
+          }
+        }
+        Btn(
+          if (active) tr(de, "Stop Cop Mode", "Cop Mode beenden") else tr(de, "Start Cop Mode", "Cop Mode starten"),
+          { if (active) ctrl.stopRide() else onStart() },
+          icon = if (active) Icons.Filled.Close else Icons.Filled.PlayArrow,
+          primary = true,
+        )
+      }
+    }
+    Reveal(1) {
+      Card(title = tr(de, "Idle time before reset", "Stillstand bis zum Reset")) {
+        ValueSlider(
+          value = ctrl.idleTimeoutSec, min = 1, max = 120, enabled = true,
+          format = { v -> "$v s" }, onCommit = { v -> ctrl.setIdleTimeout(v) },
+          height = 50.dp, tickStep = 0,
+        )
+      }
+    }
+    Reveal(2) {
+      Card(title = tr(de, "Limit after reset", "Limit nach dem Reset")) {
+        ValueSlider(
+          value = ctrl.autoResetKmh, min = SPEED_MIN, max = SPEED_MAX, enabled = true,
+          format = { v -> "$v km/h" }, onCommit = { v -> ctrl.setAutoReset(v) },
+          height = 50.dp, showBolt = true,
+        )
+      }
+    }
+    Reveal(3) {
+      TText(
+        tr(
+          de,
+          "GPS and Bluetooth speed detect movement. Cop Mode keeps running in the background (notification).",
+          "GPS und Bluetooth-Tempo erkennen Bewegung. Cop Mode läuft im Hintergrund weiter (Benachrichtigung).",
+        ),
+        modifier = Modifier.padding(horizontal = 4.dp),
+        size = 13,
+        color = p.sub,
+      )
+    }
+  }
+}
+
+@Composable
+fun ModesPage(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  PageColumn {
+    Reveal(0) {
+      Card(title = tr(de, "Ride mode", "Fahrmodus")) {
+        CommandGrid(Commands.modes, ctrl.ready, ctrl.lastMode) { c -> ctrl.sendCmd(c) }
+      }
+    }
+    if (!ctrl.ready) {
+      Reveal(1) {
+        TText(tr(de, "Connect to the scooter to send commands.", "Mit dem Scooter verbinden, um Befehle zu senden."), size = 13, color = p.sub)
+      }
+    }
+  }
+}
+
+@Composable
+fun ScooterPage(ctrl: ScooterController, de: Boolean) {
+  PageColumn {
+    Reveal(0) {
+      Card(title = "Bluetooth") { CommandGrid(Commands.bluetooth, ctrl.ready, null) { c -> ctrl.sendCmd(c) } }
+    }
+    Reveal(1) {
+      Card(title = tr(de, "Lock", "Schloss")) { CommandGrid(Commands.lock, ctrl.ready, null) { c -> ctrl.sendCmd(c) } }
+    }
+  }
+}
+
+@Composable
+fun SourcePage(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  var saved by remember { mutableStateOf(false) }
+  PageColumn {
+    Reveal(0) {
+      Card {
+        TText(
+          tr(
+            de,
+            "Where the speed sits in the scooter's data frames: command byte (hex), position in the frame, 1 or 2 bytes, divisor for km/h.",
+            "Wo das Tempo in den Datenframes des Scooters steckt: Befehlsbyte (Hex), Position im Frame, 1 oder 2 Bytes, Teiler für km/h.",
+          ),
+          size = 13,
+          color = p.sub,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("CMD (hex)", ctrl.speedCmd, { v -> ctrl.speedCmd = v.filter { c -> c.isLetterOrDigit() }.take(2); saved = false }, Modifier.weight(1f))
+          Field("Offset", ctrl.speedOffset, { v -> ctrl.speedOffset = v.filter { c -> c.isDigit() }.take(2); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("Bytes (1/2)", ctrl.speedBytes, { v -> ctrl.speedBytes = v.filter { c -> c.isDigit() }.take(1); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+          Field(tr(de, "Divisor", "Teiler"), ctrl.speedDiv, { v -> ctrl.speedDiv = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6); saved = false }, Modifier.weight(1f), KeyboardType.Decimal)
+        }
+        val decoded = ctrl.speedKmh
+        InfoRow(tr(de, "Decoded now", "Aktuell gelesen"), (if (decoded == null) "--" else fmt1(decoded)) + " km/h")
+        Btn(
+          if (saved) tr(de, "Saved", "Gespeichert") else tr(de, "Save", "Speichern"),
+          {
+            ctrl.saveSpeedSource()
+            saved = true
+          },
+          icon = if (saved) Icons.Filled.Check else null,
+          primary = true,
+        )
+      }
+    }
+  }
+}
+
+@Composable
+fun FramesPage(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  val frames = ctrl.frames
+  Reveal(0) {
+    Card(title = tr(de, "Received frames", "Empfangene Frames") + " (" + frames.size + ")") {
+      if (frames.isEmpty()) TText(tr(de, "No frames received yet.", "Noch keine Frames empfangen."), size = 14, color = p.sub)
+      for (entry in frames.entries.sortedBy { e -> e.key }) {
+        Column(
+          modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.raised)
+            .padding(12.dp),
+          verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            TText("CMD " + byteHex(entry.key), modifier = Modifier.weight(1f), size = 14, weight = FontWeight.SemiBold, color = p.a)
+            TText("×" + entry.value.count, size = 12, color = p.sub)
+          }
+          androidx.compose.foundation.text.BasicText(spacedHex(entry.value.hex), style = monoStyle(12, color = p.text))
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun HexPage(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  var text by rememberSaveable { mutableStateOf("") }
+  var result by remember { mutableStateOf<Boolean?>(null) }
+  Reveal(0) {
+    Card {
+      TText(
+        tr(de, "Complete frame including checksum, e.g. D706A30001AA. Spaces are fine.", "Kompletter Frame mit Prüfsumme, z. B. D706A30001AA. Leerzeichen sind erlaubt."),
+        size = 13,
+        color = p.sub,
+      )
+      Field("Hex", text, { v ->
+        text = v
+        result = null
+      })
+      Btn(
+        tr(de, "Send", "Senden"),
+        { result = ctrl.sendHex(text) },
+        icon = Icons.Filled.Edit,
+        primary = true,
+        enabled = ctrl.ready && text.isNotBlank(),
+      )
+      AnimatedVisibility(visible = result != null, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
+        val ok = result == true
+        TText(if (ok) tr(de, "Sent", "Gesendet") else tr(de, "Invalid hex", "Ungültiger Hex"), size = 14, weight = FontWeight.Medium, color = if (ok) p.a else p.warn)
+      }
+    }
+  }
+}
+
+@Composable
+fun LogPage(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  val lines = ctrl.logLines
+  Reveal(0) {
+    Card {
+      Row(verticalAlignment = Alignment.CenterVertically) {
+        Caption(lines.size.toString() + " " + tr(de, "entries", "Einträge"), modifier = Modifier.weight(1f))
+        Btn(tr(de, "Clear", "Leeren"), { ctrl.clearLog() }, enabled = lines.isNotEmpty(), fill = false)
+      }
+      if (lines.isEmpty()) TText(tr(de, "Log is empty.", "Log ist leer."), size = 14, color = p.sub)
+      Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        for (line in lines.take(80)) {
+          val c = if (line.contains("ERR")) p.warn else if (line.contains("TX")) p.a else p.sub
+          androidx.compose.foundation.text.BasicText(line, style = monoStyle(11, color = c))
+        }
+      }
+    }
+  }
+}
+
+@Composable
+fun DesignPage(ctrl: ScooterController, theme: ThemeStore, de: Boolean) {
+  val p = LocalPalette.current
+  PageColumn {
+    Reveal(0) {
+      Card(title = tr(de, "Color", "Farbe")) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+          for (ac in Accent.entries) {
+            val sel = theme.accent == ac
+            val ring by animateFloatAsState(
+              if (sel) 1f else 0f,
+              spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessMediumLow),
+              label = "ring",
+            )
+            Pressable(onClick = { theme.pickAccent(ac) }, modifier = Modifier.weight(1f)) {
+              Column(modifier = Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(modifier = Modifier.size(60.dp), contentAlignment = Alignment.Center) {
+                  Box(
+                    modifier = Modifier
+                      .size(58.dp)
+                      .graphicsLayer {
+                        scaleX = 0.7f + 0.3f * ring
+                        scaleY = 0.7f + 0.3f * ring
+                        alpha = ring
+                      }
+                      .border(2.5.dp, ac.color, CircleShape),
+                  )
+                  Box(
+                    modifier = Modifier.size(44.dp).clip(CircleShape).background(ac.color),
+                    contentAlignment = Alignment.Center,
+                  ) {
+                    Box(
+                      modifier = Modifier.graphicsLayer {
+                        scaleX = ring
+                        scaleY = ring
+                      },
+                    ) { Icon(Icons.Filled.Check, Color.White, size = 20.dp) }
+                  }
+                }
+                TText(ac.label(de), size = 13, weight = if (sel) FontWeight.SemiBold else FontWeight.Normal, color = if (sel) p.text else p.sub)
+              }
+            }
+          }
+        }
+      }
+    }
+    Reveal(1) {
+      Card(title = tr(de, "Appearance", "Darstellung")) {
+        Segmented(
+          items = listOf(SegItem(false, null, "☀  " + tr(de, "Light", "Hell")), SegItem(true, null, "☾  " + tr(de, "Dark", "Dunkel"))),
+          selected = theme.dark,
+          onPick = { v -> theme.pickDark(v) },
+        )
+      }
+    }
+    Reveal(2) {
+      Card(title = tr(de, "Language", "Sprache")) {
+        Segmented(
+          items = listOf(SegItem(true, null, "Deutsch"), SegItem(false, null, "English")),
+          selected = de,
+          onPick = { v -> if (v != (ctrl.lang == AppLang.DE)) ctrl.toggleLang() },
+        )
+      }
+    }
+  }
+}
+
+private fun appVersion(ctx: Context): String = try {
+  ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "2.0"
+} catch (e: Exception) {
+  "2.0"
+}
+
+@Composable
+fun CreditsPage(de: Boolean) {
+  val p = LocalPalette.current
+  var shown by remember { mutableStateOf(false) }
+  androidx.compose.runtime.LaunchedEffect(Unit) { shown = true }
+  val s by animateFloatAsState(if (shown) 1f else 0f, spring(dampingRatio = 0.55f, stiffness = Spring.StiffnessLow), label = "credits")
+  val ctx = LocalContext.current
+  val version = remember { appVersion(ctx) }
+  PageColumn {
+    Card {
+      Column(
+        modifier = Modifier
+          .fillMaxWidth()
+          .padding(vertical = 14.dp)
+          .graphicsLayer { alpha = s.coerceIn(0f, 1f) },
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+      ) {
+        Box(
+          modifier = Modifier
+            .size(128.dp)
+            .graphicsLayer {
+              scaleX = 0.5f + 0.5f * s
+              scaleY = 0.5f + 0.5f * s
+              rotationZ = -25f * (1f - s)
+            },
+          contentAlignment = Alignment.Center,
+        ) {
+          Box(Modifier.size(128.dp).clip(CircleShape).background(p.a.copy(alpha = 0.12f)))
+          Box(Modifier.size(90.dp).clip(CircleShape).background(p.a), contentAlignment = Alignment.Center) {
+            TText("tA", size = 36, weight = FontWeight.Black, color = Color.White)
+          }
+        }
+        TText("tec-Ali", size = 32, weight = FontWeight.Bold)
+        TText(tr(de, "Design & development", "Design & Entwicklung"), size = 15, color = p.sub)
+      }
+    }
+    Reveal(1) {
+      Card(title = "App") {
+        InfoRow("Name", "Scooter Control")
+        InfoRow("Version", version)
+        InfoRow(tr(de, "Made by", "Erstellt von"), "tec-Ali")
+      }
+    }
+    Reveal(2) { TText("© 2026 tec-Ali", size = 13, color = p.sub) }
+  }
+}

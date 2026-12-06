@@ -15,8 +15,9 @@ class MainActivity : ComponentActivity() {
     )
     super.onCreate(savedInstanceState)
     val controller = (application as ScooterApp).controller
+    val theme = ThemeStore(applicationContext)
     setContent {
-      ScooterScreen(controller)
+      RootScreen(controller, theme)
     }
   }
 }

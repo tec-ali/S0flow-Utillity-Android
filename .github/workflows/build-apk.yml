@@ -12,98 +12,53 @@ jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           java-version: "17"
           distribution: "temurin"
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
 
-      - name: Configure Maven mirror fallback
-        run: |
-          mkdir -p "$HOME/.gradle/init.d"
-          cat <<'INIT' > "$HOME/.gradle/init.d/429-mirror.gradle"
-          gradle.beforeSettings { settings ->
-              settings.pluginManagement.repositories {
-                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-                  maven { url = uri("https://repo1.maven.org/maven2/") }
-              }
-          }
-          gradle.allprojects { proj ->
-              proj.buildscript.repositories {
-                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-                  maven { url = uri("https://repo1.maven.org/maven2/") }
-              }
-              proj.repositories {
-                  maven { url = uri("https://maven-central.storage-download.googleapis.com/maven2/") }
-                  maven { url = uri("https://repo1.maven.org/maven2/") }
-              }
-          }
-          INIT
-
-      - name: Generate valid Gradle Wrapper JAR
+      - name: Ensure Gradle Wrapper
         working-directory: ScooterControlAndroid
         run: |
-          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || ! unzip -t gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
-            rm -rf gradle/wrapper/gradle-wrapper.jar gradlew gradlew.bat
-            gradle wrapper --gradle-version 8.10.2 --distribution-type bin --no-daemon
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || ! unzip -tq gradle/wrapper/gradle-wrapper.jar; then
+            gradle wrapper --gradle-version 8.10.2 --distribution-type bin
           fi
           chmod +x ./gradlew
 
-      - name: Build Debug APK with 429 retry
+      - name: Build Debug APK (with retry)
         working-directory: ScooterControlAndroid
         run: |
-          attempt=1
-          max_attempts=6
-          while [ "$attempt" -le "$max_attempts" ]; do
-            log_file="/tmp/gradle_build_${attempt}.log"
-            set +e
-            ./gradlew assembleDebug --no-daemon --console=plain --stacktrace 2>&1 | tee "$log_file"
-            rc=${PIPESTATUS[0]}
-            set -e
-            if [ "$rc" -eq 0 ]; then
+          for attempt in 1 2 3 4; do
+            if ./gradlew assembleDebug --stacktrace --console=plain 2>&1 | tee build.log; then
               exit 0
             fi
-            if grep -qE "429|Too Many Requests" "$log_file"; then
-              echo "429 erkannt – teste Offline-Build mit gecachten Abhängigkeiten..."
-              set +e
-              ./gradlew assembleDebug --offline --no-daemon --console=plain 2>&1 | tee -a "$log_file"
-              offline_rc=${PIPESTATUS[0]}
-              set -e
-              if [ "$offline_rc" -eq 0 ]; then
-                exit 0
-              fi
-              if [ "$attempt" -lt "$max_attempts" ]; then
-                sleep_sec=$((attempt * 20))
-                echo "Versuch ${attempt}/${max_attempts} fehlgeschlagen – warte ${sleep_sec}s..."
-                sleep "$sleep_sec"
-                attempt=$((attempt + 1))
-                continue
-              fi
+            echo "Versuch $attempt fehlgeschlagen"
+            if ! grep -qE "429|Too Many Requests|timed out|Could not GET" build.log; then
+              break
             fi
-            echo "=== FEHLERZUSAMMENFASSUNG ==="
-            grep -E "^(e:|FAILURE:|Caused by:|Execution failed)" "$log_file" | tail -n 35 || true
-            exit "$rc"
+            sleep $((attempt * 20))
           done
+          echo "=== FEHLER ==="
+          grep -nE "e: |error:|FAILURE|What went wrong|Caused by|Could not" build.log | tail -n 40
+          exit 1
 
       - name: Collect APK
         run: |
           mkdir -p apk_out
           cp ScooterControlAndroid/app/build/outputs/apk/debug/app-debug.apk apk_out/ScooterControl-1.0.8.apk
 
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: ScooterControl-APK-android-v1.0.8
           path: apk_out/ScooterControl-1.0.8.apk
 
-      - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: android-v1.0.8
           name: ScooterControl Android android-v1.0.8

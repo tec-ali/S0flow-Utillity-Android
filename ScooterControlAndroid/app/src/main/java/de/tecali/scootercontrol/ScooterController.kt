@@ -107,15 +107,19 @@ class ScooterController(private val app: Application) {
   var demoTelemetry by mutableStateOf(false)
     private set
 
-  var voltCmd by mutableStateOf(prefs.getString("voltCmd", "") ?: "")
-  var voltOffset by mutableStateOf(prefs.getString("voltOffset", "5") ?: "5")
-  var voltBytes by mutableStateOf(prefs.getString("voltBytes", "2") ?: "2")
-  var voltDiv by mutableStateOf(prefs.getString("voltDiv", "100") ?: "100")
-  var curCmd by mutableStateOf(prefs.getString("curCmd", "") ?: "")
-  var curOffset by mutableStateOf(prefs.getString("curOffset", "7") ?: "7")
-  var curBytes by mutableStateOf(prefs.getString("curBytes", "2") ?: "2")
-  var curDiv by mutableStateOf(prefs.getString("curDiv", "100") ?: "100")
-  var curSigned by mutableStateOf(prefs.getBoolean("curSigned", true))
+  // SoFlow-Statusframe D5 15 1D …: Tempo Byte 5–6, Spannung Byte 7–8, Strom Byte 9–10, jeweils ÷ 10.
+  var voltCmd by mutableStateOf(prefs.getString("voltCmd_v2", "1D") ?: "1D")
+  var voltOffset by mutableStateOf(prefs.getString("voltOffset_v2", "7") ?: "7")
+  var voltBytes by mutableStateOf(prefs.getString("voltBytes_v2", "2") ?: "2")
+  var voltDiv by mutableStateOf(prefs.getString("voltDiv_v2", "10") ?: "10")
+  var curCmd by mutableStateOf(prefs.getString("curCmd_v2", "1D") ?: "1D")
+  var curOffset by mutableStateOf(prefs.getString("curOffset_v2", "9") ?: "9")
+  var curBytes by mutableStateOf(prefs.getString("curBytes_v2", "2") ?: "2")
+  var curDiv by mutableStateOf(prefs.getString("curDiv_v2", "10") ?: "10")
+  var curSigned by mutableStateOf(prefs.getBoolean("curSigned_v2", true))
+  // Akkustand: 1 Byte an Position 19 im selben Frame, Wert direkt in Prozent.
+  var batCmd by mutableStateOf(prefs.getString("batCmd", "1D") ?: "1D")
+  var batOffset by mutableStateOf(prefs.getString("batOffset", "19") ?: "19")
 
   /** Modell, nach dem sich der km/h-Bereich richtet (zuletzt benutzter Roller). */
   var model by mutableStateOf(ScooterModels.byId(prefs.getString("lastModelId", null)) ?: ScooterModels.generic)
@@ -174,6 +178,7 @@ class ScooterController(private val app: Application) {
   private val found = LinkedHashMap<String, FoundDevice>()
   private val parser = FrameParser()
   private val framesBuf = HashMap<Int, FrameInfo>()
+  private val recentFrames = HashMap<Int, ArrayDeque<List<Int>>>()
   private val logBuf = ArrayDeque<String>()
   private var publishPending = false
 
@@ -208,7 +213,8 @@ class ScooterController(private val app: Application) {
       val rnd = java.util.Random()
       a = (a + (rnd.nextFloat() - 0.45f) * 2.5f).coerceIn(-3f, 18f)
       v = (v - a * 0.004f + (rnd.nextFloat() - 0.5f) * 0.1f).coerceIn(33f, 42f)
-      telemetry = ScooterTelemetry(voltageV = v, currentA = a)
+      val pct = Math.round((v - 33f) / (42f - 33f) * 100f).coerceIn(0, 100)
+      telemetry = ScooterTelemetry(voltageV = v, currentA = a, batteryPct = pct)
       main.postDelayed(this, 500L)
     }
   }
@@ -554,6 +560,7 @@ class ScooterController(private val app: Application) {
   private fun resetSession() {
     parser.reset()
     framesBuf.clear()
+    recentFrames.clear()
     frames = emptyMap()
     speedKmh = null
     if (!demoTelemetry) telemetry = ScooterTelemetry()
@@ -885,17 +892,23 @@ class ScooterController(private val app: Application) {
     val cmd = frame[2]
     val prev = framesBuf[cmd]?.count ?: 0
     framesBuf[cmd] = FrameInfo(intsToHex(frame), prev + 1)
+    val recent = recentFrames.getOrPut(cmd) { ArrayDeque() }
+    recent.addLast(frame)
+    while (recent.size > 40) recent.removeFirst()
     schedulePublish()
 
     if (!demoTelemetry) {
       val vs = parseValueSource(voltCmd, voltOffset, voltBytes, voltDiv, false)
       val cs = parseValueSource(curCmd, curOffset, curBytes, curDiv, curSigned)
+      val bs = parseValueSource(batCmd, batOffset, "1", "1", false)
       val volt = extractValue(frame, vs)
       val cur = extractValue(frame, cs)
-      if (volt != null || cur != null) {
+      val bat = extractValue(frame, bs)?.let { if (it in 0.0..100.0) it.toInt() else null }
+      if (volt != null || cur != null || bat != null) {
         val next = ScooterTelemetry(
           voltageV = volt?.toFloat() ?: telemetry.voltageV,
           currentA = cur?.toFloat() ?: telemetry.currentA,
+          batteryPct = bat ?: telemetry.batteryPct,
         )
         if (next != telemetry) telemetry = next
       }
@@ -908,21 +921,52 @@ class ScooterController(private val app: Application) {
     evaluateMovement()
   }
 
+  val recentFrameCount: Int get() = recentFrames.values.maxOfOrNull { it.size } ?: 0
+
+  private fun recentSnapshot(): Map<Int, List<List<Int>>> = recentFrames.mapValues { it.value.toList() }
+
+  fun voltageCandidates(): List<ValueCandidate> = findVoltageCandidates(recentSnapshot())
+
+  fun currentCandidates(): List<ValueCandidate> = findCurrentCandidates(recentSnapshot())
+
+  fun applyVoltage(c: ValueCandidate) {
+    if (demoTelemetry) setDemo(false)
+    voltCmd = c.cmdHex
+    voltOffset = c.offset.toString()
+    voltBytes = c.bytes.toString()
+    voltDiv = c.divText
+    saveSpeedSource()
+    log("Voltage source CMD " + c.cmdHex + " offset " + c.offset + " bytes " + c.bytes + " div " + c.divText)
+  }
+
+  fun applyCurrent(c: ValueCandidate) {
+    if (demoTelemetry) setDemo(false)
+    curCmd = c.cmdHex
+    curOffset = c.offset.toString()
+    curBytes = c.bytes.toString()
+    curDiv = c.divText
+    curSigned = true
+    saveSpeedSource()
+    log("Current source CMD " + c.cmdHex + " offset " + c.offset + " bytes " + c.bytes + " div " + c.divText)
+  }
+
   fun saveSpeedSource() {
     prefs.edit()
       .putString("speedCmd", speedCmd)
       .putString("speedOffset", speedOffset)
       .putString("speedBytes", speedBytes)
       .putString("speedDiv", speedDiv)
-      .putString("voltCmd", voltCmd)
-      .putString("voltOffset", voltOffset)
-      .putString("voltBytes", voltBytes)
-      .putString("voltDiv", voltDiv)
-      .putString("curCmd", curCmd)
-      .putString("curOffset", curOffset)
-      .putString("curBytes", curBytes)
-      .putString("curDiv", curDiv)
-      .putBoolean("curSigned", curSigned)
+      .putString("voltCmd_v2", voltCmd)
+      .putString("voltOffset_v2", voltOffset)
+      .putString("voltBytes_v2", voltBytes)
+      .putString("voltDiv_v2", voltDiv)
+      .putString("curCmd_v2", curCmd)
+      .putString("curOffset_v2", curOffset)
+      .putString("curBytes_v2", curBytes)
+      .putString("curDiv_v2", curDiv)
+      .putBoolean("curSigned_v2", curSigned)
+      .putString("batCmd", batCmd)
+      .putString("batOffset", batOffset)
       .apply()
   }
 

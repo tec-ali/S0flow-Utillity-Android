@@ -21,6 +21,9 @@ jobs:
           java-version: "17"
           distribution: "temurin"
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Configure Maven mirror fallback
         run: |
           mkdir -p "$HOME/.gradle/init.d"
@@ -43,10 +46,18 @@ jobs:
           }
           INIT
 
+      - name: Generate valid Gradle Wrapper JAR
+        working-directory: ScooterControlAndroid
+        run: |
+          if [ ! -f gradle/wrapper/gradle-wrapper.jar ] || ! unzip -t gradle/wrapper/gradle-wrapper.jar >/dev/null 2>&1; then
+            rm -rf gradle/wrapper/gradle-wrapper.jar gradlew gradlew.bat
+            gradle wrapper --gradle-version 8.10.2 --distribution-type bin --no-daemon
+          fi
+          chmod +x ./gradlew
+
       - name: Build Debug APK with 429 retry
         working-directory: ScooterControlAndroid
         run: |
-          chmod +x ./gradlew
           attempt=1
           max_attempts=5
           while [ "$attempt" -le "$max_attempts" ]; do

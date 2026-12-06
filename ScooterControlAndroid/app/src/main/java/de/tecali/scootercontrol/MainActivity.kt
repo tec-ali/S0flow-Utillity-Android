@@ -546,7 +546,7 @@ fun ScooterScreen(ctrl: ScooterController) {
     val de = ctrl.lang == AppLang.DE
     var customHex by remember { mutableStateOf("") }
     var showUnnamed by remember { mutableStateOf(false) }
-    var timeoutSliderSec by remember(ctrl.idleTimeoutSec) { mutableFloatStateOf(ctrl.idleTimeoutSec.toFloat()) }
+    var timeoutSliderSec by remember(ctrl.idleTimeoutSec) { mutableStateOf(ctrl.idleTimeoutSec.toFloat()) }
     var resetLimitDraft by remember(ctrl.autoResetLimitKmh) { mutableStateOf(ctrl.autoResetLimitKmh.toString()) }
 
     val permissionLauncher = rememberLauncherForActivityResult(

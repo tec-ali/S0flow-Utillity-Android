@@ -33,6 +33,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.PlayArrow
@@ -129,7 +131,14 @@ fun HomePage(ctrl: ScooterController, de: Boolean, go: (Page) -> Unit) {
           Column(modifier = Modifier.weight(1f)) {
             TText(linkText(ctrl.link, de), size = 16, weight = FontWeight.SemiBold)
             TText(
-              if (ctrl.link == LinkState.OFFLINE) tr(de, "Tap to connect", "Tippen zum Verbinden") else (ctrl.deviceName ?: ""),
+              if (ctrl.link == LinkState.OFFLINE) {
+                val first = ctrl.savedScooters.firstOrNull()
+                if (first != null) tr(de, "Tap to connect · ", "Tippen zum Verbinden · ") + modelLabel(first.model, de)
+                else tr(de, "Tap to connect", "Tippen zum Verbinden")
+              } else {
+                val m = ctrl.connectedModel
+                if (m != null) modelLabel(m, de) + " · " + (ctrl.deviceName ?: "") else (ctrl.deviceName ?: "")
+              },
               size = 13,
               color = p.sub,
               maxLines = 1,
@@ -142,7 +151,7 @@ fun HomePage(ctrl: ScooterController, de: Boolean, go: (Page) -> Unit) {
     Reveal(1) {
       Card {
         Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-          SpeedGauge(speed = ctrl.speedKmh, limit = ctrl.limitValue, live = ctrl.ready)
+          SpeedGauge(speed = ctrl.speedKmh, limit = ctrl.limitValue, live = ctrl.ready, gaugeMax = maxOf(GAUGE_MAX, ctrl.model.maxKmh + 5f))
         }
         AnimatedVisibility(visible = ctrl.rideActive, enter = fadeIn() + expandVertically(), exit = fadeOut() + shrinkVertically()) {
           val gps = ctrl.gpsKmh
@@ -156,12 +165,37 @@ fun HomePage(ctrl: ScooterController, de: Boolean, go: (Page) -> Unit) {
         }
       }
     }
-    Reveal(2) {
-      Card(title = tr(de, "Speed limit", "Tempolimit")) {
+    if (ctrl.needsModelPick) {
+      Reveal(1) {
+        Pressable(onClick = { go(Page.CONNECTION) }, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(18.dp))
+              .background(p.a.copy(alpha = 0.12f))
+              .padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Icon(Icons.Filled.Info, p.a, size = 22.dp)
+            TText(
+              tr(de, "Which e-scooter is this? Tap to choose your model.", "Welcher E-Roller ist das? Tippe, um dein Modell zu wählen."),
+              modifier = Modifier.weight(1f),
+              size = 14,
+              weight = FontWeight.Medium,
+            )
+            TText("›", size = 22, color = p.sub)
+          }
+        }
+      }
+    }
+    Reveal(2) { TelemetryCard(ctrl, de) }
+    Reveal(3) {
+      Card(title = tr(de, "Speed limit", "Tempolimit") + " · " + modelLabel(ctrl.model, de)) {
         ValueSlider(
           value = ctrl.limitValue,
-          min = SPEED_MIN,
-          max = SPEED_MAX,
+          min = ctrl.model.minKmh,
+          max = ctrl.model.maxKmh,
           enabled = ctrl.ready,
           format = { v -> "$v km/h" },
           onCommit = { v -> ctrl.setSpeedLimit(v) },
@@ -181,7 +215,7 @@ fun HomePage(ctrl: ScooterController, de: Boolean, go: (Page) -> Unit) {
         }
       }
     }
-    Reveal(3) {
+    Reveal(4) {
       Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         QuickTile(
           icon = Icons.Filled.LocationOn,
@@ -271,8 +305,45 @@ fun ConnectionPage(ctrl: ScooterController, de: Boolean, onScan: () -> Unit) {
         }
       }
     }
-    if (link == LinkState.SCANNING || link == LinkState.OFFLINE) {
+    if (link == LinkState.CONNECTED) {
       Reveal(1) {
+        val known = ctrl.connectedModel
+        if (ctrl.needsModelPick || known == null) {
+          Card(title = tr(de, "Which e-scooter is this?", "Welcher E-Roller ist das?")) {
+            TText(
+              tr(
+                de,
+                "Pick your model once. The app remembers this Bluetooth device and shows the model next time.",
+                "Wähle dein Modell einmal aus. Die App merkt sich dieses Bluetooth-Gerät und zeigt beim nächsten Mal das Modell an.",
+              ),
+              size = 13,
+              color = p.sub,
+            )
+            ModelPicker(de, ctrl.connectedModel?.id ?: ctrl.suggestedModel?.id, ctrl.suggestedModel?.id) { m -> ctrl.assignModel(m) }
+          }
+        } else {
+          Card(title = tr(de, "Your e-scooter", "Dein E-Roller")) {
+            InfoRow(tr(de, "Model", "Modell"), modelLabel(known, de))
+            InfoRow(tr(de, "Speed range", "Tempobereich"), "${known.minKmh}–${known.maxKmh} km/h")
+            InfoRow("Bluetooth", ctrl.connectedAddress ?: "")
+            Btn(tr(de, "Change model", "Modell ändern"), { ctrl.changeModel() }, icon = Icons.Filled.Edit)
+          }
+        }
+      }
+    }
+    if ((link == LinkState.SCANNING || link == LinkState.OFFLINE) && ctrl.savedScooters.isNotEmpty()) {
+      Reveal(1) {
+        Card(title = tr(de, "My e-scooters", "Meine E-Roller")) {
+          for (s in ctrl.savedScooters) {
+            key(s.address) {
+              SavedRow(s, de, onConnect = { ctrl.connectSaved(s) }, onForget = { ctrl.forgetScooter(s.address) })
+            }
+          }
+        }
+      }
+    }
+    if (link == LinkState.SCANNING || link == LinkState.OFFLINE) {
+      Reveal(2) {
         Card(title = tr(de, "Devices", "Geräte")) {
           if (ctrl.devices.isEmpty()) {
             TText(
@@ -283,13 +354,13 @@ fun ConnectionPage(ctrl: ScooterController, de: Boolean, onScan: () -> Unit) {
             )
           }
           for (d in ctrl.devices) {
-            key(d.address) { DeviceRow(d, de) { ctrl.connect(d) } }
+            key(d.address) { DeviceRow(d, de, ctrl.savedFor(d.address)?.model ?: ScooterModels.guess(d.name), ctrl.savedFor(d.address) != null) { ctrl.connect(d) } }
           }
         }
       }
     }
     if (link == LinkState.CONNECTED && ctrl.charChoices.size > 1) {
-      Reveal(2) {
+      Reveal(3) {
         Card(title = tr(de, "Write characteristic", "Schreib-Characteristic")) {
           ctrl.charChoices.chunked(3).forEach { rowItems ->
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,7 +377,7 @@ fun ConnectionPage(ctrl: ScooterController, de: Boolean, onScan: () -> Unit) {
 }
 
 @Composable
-private fun DeviceRow(d: FoundDevice, de: Boolean, onClick: () -> Unit) {
+private fun DeviceRow(d: FoundDevice, de: Boolean, model: ScooterModel?, saved: Boolean, onClick: () -> Unit) {
   val p = LocalPalette.current
   val visible = remember { androidx.compose.animation.core.MutableTransitionState(false).apply { targetState = true } }
   AnimatedVisibility(visibleState = visible, enter = fadeIn(tween(260)) + expandVertically()) {
@@ -321,11 +392,165 @@ private fun DeviceRow(d: FoundDevice, de: Boolean, onClick: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
       ) {
         Column(modifier = Modifier.weight(1f)) {
-          TText(d.name ?: tr(de, "Unnamed", "Ohne Name"), size = 16, weight = FontWeight.SemiBold, maxLines = 1)
-          TText(d.address, size = 12, color = p.sub, maxLines = 1)
+          if (model != null && saved) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+              TText(modelLabel(model, de), size = 16, weight = FontWeight.SemiBold, color = p.a, maxLines = 1)
+              Badge(tr(de, "Mine", "Meiner"))
+            }
+            TText((d.name ?: tr(de, "Unnamed", "Ohne Name")) + " · " + d.address, size = 12, color = p.sub, maxLines = 1)
+          } else {
+            TText(d.name ?: tr(de, "Unnamed", "Ohne Name"), size = 16, weight = FontWeight.SemiBold, maxLines = 1)
+            TText(
+              if (model != null) tr(de, "Maybe ", "Vermutlich ") + modelLabel(model, de) + " · " + d.address else d.address,
+              size = 12,
+              color = p.sub,
+              maxLines = 1,
+            )
+          }
         }
         TText(d.rssi.toString() + " dBm", size = 12, color = p.sub)
         SignalBars(d.rssi)
+      }
+    }
+  }
+}
+
+@Composable
+private fun Badge(text: String) {
+  val p = LocalPalette.current
+  Box(
+    modifier = Modifier
+      .clip(RoundedCornerShape(8.dp))
+      .background(p.a.copy(alpha = 0.15f))
+      .padding(horizontal = 7.dp, vertical = 2.dp),
+  ) { TText(text, size = 11, weight = FontWeight.SemiBold, color = p.a) }
+}
+
+@Composable
+private fun SavedRow(s: SavedScooter, de: Boolean, onConnect: () -> Unit, onForget: () -> Unit) {
+  val p = LocalPalette.current
+  Row(
+    modifier = Modifier
+      .fillMaxWidth()
+      .clip(RoundedCornerShape(12.dp))
+      .background(p.raised)
+      .padding(start = 12.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(8.dp),
+    verticalAlignment = Alignment.CenterVertically,
+  ) {
+    Column(modifier = Modifier.weight(1f)) {
+      TText(modelLabel(s.model, de), size = 16, weight = FontWeight.SemiBold, maxLines = 1)
+      TText((s.btName ?: "") + (if (s.btName != null) " · " else "") + s.address, size = 12, color = p.sub, maxLines = 1)
+    }
+    Btn(tr(de, "Connect", "Verbinden"), onConnect, primary = true, fill = false)
+    Pressable(onClick = onForget) {
+      Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.Delete, p.sub, size = 18.dp) }
+    }
+  }
+}
+
+fun modelLabel(m: ScooterModel, de: Boolean): String =
+  if (m.id == ScooterModels.generic.id) tr(de, "Other e-scooter", "Anderer E-Roller") else m.fullName
+
+@Composable
+fun ModelPicker(de: Boolean, selectedId: String?, suggestedId: String?, onPick: (ScooterModel) -> Unit) {
+  val p = LocalPalette.current
+  if (suggestedId != null) {
+    val s = ScooterModels.byId(suggestedId)
+    if (s != null) TText(tr(de, "Suggestion from the Bluetooth name: ", "Vorschlag anhand des Bluetooth-Namens: ") + modelLabel(s, de), size = 13, color = p.a)
+  }
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    ScooterModels.all.chunked(2).forEach { rowItems ->
+      Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        rowItems.forEach { m ->
+          Btn(modelLabel(m, de), { onPick(m) }, modifier = Modifier.weight(1f), selected = m.id == selectedId)
+        }
+        if (rowItems.size == 1) Box(Modifier.weight(1f))
+      }
+    }
+  }
+}
+
+@Composable
+private fun TelemetryCard(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  val t = ctrl.telemetry
+  Card(title = tr(de, "Battery & power", "Akku & Leistung") + if (ctrl.demoTelemetry) " · DEMO" else "") {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      TeleTile(tr(de, "Voltage", "Spannung"), TelemetryFormatter.voltage(t), Modifier.weight(1f))
+      TeleTile(tr(de, "Current", "Strom"), TelemetryFormatter.current(t), Modifier.weight(1f))
+      TeleTile(tr(de, "Power", "Leistung"), TelemetryFormatter.power(t), Modifier.weight(1f))
+    }
+    if (ctrl.voltCmd.isBlank() && ctrl.curCmd.isBlank() && !ctrl.demoTelemetry) {
+      TText(
+        tr(de, "Set up voltage and current under Data sources.", "Spannung und Strom unter Datenquellen einrichten."),
+        size = 12,
+        color = p.sub,
+      )
+    }
+  }
+}
+
+@Composable
+private fun TeleTile(label: String, value: String, modifier: Modifier = Modifier) {
+  val p = LocalPalette.current
+  Column(
+    modifier = modifier
+      .clip(RoundedCornerShape(12.dp))
+      .background(p.raised)
+      .padding(vertical = 12.dp, horizontal = 8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(4.dp),
+  ) {
+    TText(label, size = 12, color = p.sub, maxLines = 1)
+    AnimatedContent(
+      targetState = value,
+      transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+      label = "tele",
+    ) { v -> TText(v, size = 18, weight = FontWeight.Bold, maxLines = 1) }
+  }
+}
+
+@Composable
+fun CodesPage(ctrl: ScooterController, de: Boolean) {
+  val p = LocalPalette.current
+  var viewId by rememberSaveable { mutableStateOf(ctrl.model.id) }
+  val view = ScooterModels.byId(viewId) ?: ctrl.model
+  val active = view.id == ctrl.model.id
+  val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
+  PageColumn {
+    Reveal(0) {
+      Card(title = tr(de, "Model", "Modell")) {
+        ModelPicker(de, view.id, null) { m -> viewId = m.id }
+      }
+    }
+    Reveal(1) {
+      Card(title = "km/h-Codes · " + modelLabel(view, de) + " (${view.minKmh}–${view.maxKmh} km/h)") {
+        TText(
+          if (active) tr(de, "Tap a code to copy it. Send sets the limit on the connected scooter.", "Code antippen zum Kopieren. Senden setzt das Limit am verbundenen Roller.")
+          else tr(de, "Viewing only. Sending works for the model of your connected scooter.", "Nur Ansicht. Senden geht für das Modell deines verbundenen Rollers."),
+          size = 13,
+          color = p.sub,
+        )
+        for (c in speedCodes(view)) {
+          key(view.id + c.kmh) {
+            Row(
+              modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (active && ctrl.lastSentLimit == c.kmh) p.a.copy(alpha = 0.12f) else p.raised)
+                .padding(start = 12.dp, top = 6.dp, end = 6.dp, bottom = 6.dp),
+              horizontalArrangement = Arrangement.spacedBy(10.dp),
+              verticalAlignment = Alignment.CenterVertically,
+            ) {
+              TText("${c.kmh} km/h", modifier = Modifier.size(width = 70.dp, height = 22.dp), size = 15, weight = FontWeight.SemiBold)
+              Pressable(onClick = { clipboard.setText(androidx.compose.ui.text.AnnotatedString(c.hex)) }, modifier = Modifier.weight(1f)) {
+                androidx.compose.foundation.text.BasicText(spacedHex(c.hex), style = monoStyle(13, color = p.text))
+              }
+              Btn(tr(de, "Send", "Senden"), { ctrl.setSpeedLimit(c.kmh) }, enabled = active && ctrl.ready, fill = false)
+            }
+          }
+        }
       }
     }
   }
@@ -432,7 +657,7 @@ fun CopPage(ctrl: ScooterController, de: Boolean, onStart: () -> Unit) {
     Reveal(2) {
       Card(title = tr(de, "Limit after reset", "Limit nach dem Reset")) {
         ValueSlider(
-          value = ctrl.autoResetKmh, min = SPEED_MIN, max = SPEED_MAX, enabled = true,
+          value = ctrl.autoResetKmh, min = ctrl.model.minKmh, max = ctrl.model.maxKmh, enabled = true,
           format = { v -> "$v km/h" }, onCommit = { v -> ctrl.setAutoReset(v) },
           height = 50.dp, showBolt = true,
         )
@@ -516,6 +741,69 @@ fun SourcePage(ctrl: ScooterController, de: Boolean) {
           },
           icon = if (saved) Icons.Filled.Check else null,
           primary = true,
+        )
+      }
+    }
+    Reveal(1) {
+      Card(title = tr(de, "Voltage (V)", "Spannung (V)")) {
+        TText(
+          tr(de, "Leave CMD empty to switch it off. Value = raw / divisor.", "CMD leer lassen zum Abschalten. Wert = Rohwert / Teiler."),
+          size = 13,
+          color = p.sub,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("CMD (hex)", ctrl.voltCmd, { v -> ctrl.voltCmd = v.filter { c -> c.isLetterOrDigit() }.take(2); saved = false }, Modifier.weight(1f))
+          Field("Offset", ctrl.voltOffset, { v -> ctrl.voltOffset = v.filter { c -> c.isDigit() }.take(2); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("Bytes (1/2)", ctrl.voltBytes, { v -> ctrl.voltBytes = v.filter { c -> c.isDigit() }.take(1); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+          Field(tr(de, "Divisor", "Teiler"), ctrl.voltDiv, { v -> ctrl.voltDiv = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6); saved = false }, Modifier.weight(1f), KeyboardType.Decimal)
+        }
+        InfoRow(tr(de, "Read now", "Aktuell gelesen"), TelemetryFormatter.voltage(ctrl.telemetry))
+      }
+    }
+    Reveal(2) {
+      Card(title = tr(de, "Current (A)", "Strom (A)")) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("CMD (hex)", ctrl.curCmd, { v -> ctrl.curCmd = v.filter { c -> c.isLetterOrDigit() }.take(2); saved = false }, Modifier.weight(1f))
+          Field("Offset", ctrl.curOffset, { v -> ctrl.curOffset = v.filter { c -> c.isDigit() }.take(2); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("Bytes (1/2)", ctrl.curBytes, { v -> ctrl.curBytes = v.filter { c -> c.isDigit() }.take(1); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+          Field(tr(de, "Divisor", "Teiler"), ctrl.curDiv, { v -> ctrl.curDiv = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6); saved = false }, Modifier.weight(1f), KeyboardType.Decimal)
+        }
+        Segmented(
+          items = listOf(SegItem(true, null, tr(de, "Signed (±)", "Mit Vorzeichen (±)")), SegItem(false, null, tr(de, "Unsigned", "Ohne Vorzeichen"))),
+          selected = ctrl.curSigned,
+          onPick = { v ->
+            ctrl.curSigned = v
+            saved = false
+          },
+        )
+        InfoRow(tr(de, "Read now", "Aktuell gelesen"), TelemetryFormatter.current(ctrl.telemetry))
+        InfoRow(tr(de, "Power (V × A)", "Leistung (V × A)"), TelemetryFormatter.power(ctrl.telemetry))
+        Btn(
+          if (saved) tr(de, "Saved", "Gespeichert") else tr(de, "Save", "Speichern"),
+          {
+            ctrl.saveSpeedSource()
+            saved = true
+          },
+          icon = if (saved) Icons.Filled.Check else null,
+          primary = true,
+        )
+      }
+    }
+    Reveal(3) {
+      Card(title = tr(de, "Test data", "Testdaten")) {
+        TText(
+          tr(de, "Shows simulated voltage and current so you can test the display without a scooter.", "Zeigt simulierte Spannung und Strom, damit du die Anzeige ohne Scooter testen kannst."),
+          size = 13,
+          color = p.sub,
+        )
+        Segmented(
+          items = listOf(SegItem(false, null, tr(de, "Off", "Aus")), SegItem(true, null, tr(de, "On", "An"))),
+          selected = ctrl.demoTelemetry,
+          onPick = { v -> ctrl.setDemo(v) },
         )
       }
     }

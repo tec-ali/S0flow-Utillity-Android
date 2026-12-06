@@ -59,7 +59,7 @@ jobs:
         working-directory: ScooterControlAndroid
         run: |
           attempt=1
-          max_attempts=5
+          max_attempts=6
           while [ "$attempt" -le "$max_attempts" ]; do
             log_file="/tmp/gradle_build_${attempt}.log"
             set +e
@@ -70,11 +70,13 @@ jobs:
               exit 0
             fi
             if grep -qE "429|Too Many Requests" "$log_file" && [ "$attempt" -lt "$max_attempts" ]; then
-              sleep_sec=$((attempt * 15))
-              echo "HTTP 429 erkannt – Versuch ${attempt}/${max_attempts} fehlgeschlagen, warte ${sleep_sec}s und versuche erneut..."
+              sleep_sec=$((attempt * 20))
+              echo "HTTP 429 erkannt – Versuch ${attempt}/${max_attempts} fehlgeschlagen, warte ${sleep_sec}s..."
               sleep "$sleep_sec"
               attempt=$((attempt + 1))
             else
+              echo "=== FEHLERZUSAMMENFASSUNG ==="
+              grep -E "^(e:|FAILURE:|Caused by:|Execution failed)" "$log_file" | tail -n 30 || true
               exit "$rc"
             fi
           done

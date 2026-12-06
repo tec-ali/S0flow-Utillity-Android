@@ -711,6 +711,7 @@ fun ScooterPage(ctrl: ScooterController, de: Boolean) {
 fun SourcePage(ctrl: ScooterController, de: Boolean) {
   val p = LocalPalette.current
   var saved by remember { mutableStateOf(false) }
+  var candidates by remember { mutableStateOf<List<VoltCandidate>?>(null) }
   PageColumn {
     Reveal(0) {
       Card {
@@ -760,6 +761,36 @@ fun SourcePage(ctrl: ScooterController, de: Boolean) {
           Field(tr(de, "Divisor", "Teiler"), ctrl.voltDiv, { v -> ctrl.voltDiv = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6); saved = false }, Modifier.weight(1f), KeyboardType.Decimal)
         }
         InfoRow(tr(de, "Read now", "Aktuell gelesen"), TelemetryFormatter.voltage(ctrl.telemetry))
+        Btn(
+          tr(de, "Find voltage automatically", "Volt automatisch suchen"),
+          { candidates = ctrl.voltageCandidates() },
+          icon = Icons.Filled.Search,
+          enabled = ctrl.frames.isNotEmpty(),
+        )
+        if (ctrl.frames.isEmpty()) {
+          TText(tr(de, "Connect and turn the scooter on first, frames are needed.", "Erst verbinden und Scooter einschalten, es werden Frames gebraucht."), size = 12, color = p.sub)
+        }
+        val list = candidates
+        if (list != null) {
+          if (list.isEmpty()) {
+            TText(tr(de, "Nothing found that looks like 20–60 V.", "Nichts gefunden, das nach 20–60 V aussieht."), size = 13, color = p.warn)
+          } else {
+            TText(
+              tr(de, "Pick the value that matches your battery (fully charged 36 V pack ≈ 42 V, 48 V pack ≈ 54.6 V):", "Wähle den Wert, der zu deinem Akku passt (voller 36-V-Akku ≈ 42 V, 48-V-Akku ≈ 54,6 V):"),
+              size = 13,
+              color = p.sub,
+            )
+            for (c in list) {
+              Btn(
+                String.format(java.util.Locale.US, "%.1f V", c.value) + "  ·  CMD " + byteHex(c.cmd) + "  Offset " + c.offset + "  ÷" + c.div,
+                {
+                  ctrl.useVoltageCandidate(c)
+                  candidates = null
+                },
+              )
+            }
+          }
+        }
       }
     }
     Reveal(2) {

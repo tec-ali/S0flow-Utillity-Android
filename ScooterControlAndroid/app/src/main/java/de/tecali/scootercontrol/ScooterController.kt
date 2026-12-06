@@ -908,6 +908,18 @@ class ScooterController(private val app: Application) {
     evaluateMovement()
   }
 
+  fun voltageCandidates(): List<VoltCandidate> =
+    findVoltageCandidates(HashMap(framesBuf), parseSpeedSource(speedCmd, speedOffset, speedBytes, speedDiv))
+
+  fun useVoltageCandidate(c: VoltCandidate) {
+    voltCmd = byteHex(c.cmd)
+    voltOffset = c.offset.toString()
+    voltBytes = "2"
+    voltDiv = c.div.toString()
+    saveSpeedSource()
+    log("Voltage source: CMD " + voltCmd + " offset " + voltOffset + " /" + voltDiv)
+  }
+
   fun saveSpeedSource() {
     prefs.edit()
       .putString("speedCmd", speedCmd)

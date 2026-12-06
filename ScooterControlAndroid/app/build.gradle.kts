@@ -4,8 +4,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val runNum = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
-
 android {
     namespace = "de.tecali.scootercontrol"
     compileSdk = 35
@@ -14,8 +12,8 @@ android {
         applicationId = "de.tecali.scootercontrol"
         minSdk = 26
         targetSdk = 35
-        versionCode = runNum
-        versionName = "1.0.$runNum"
+        versionCode = 8
+        versionName = "1.0.8"
     }
 
     buildTypes {

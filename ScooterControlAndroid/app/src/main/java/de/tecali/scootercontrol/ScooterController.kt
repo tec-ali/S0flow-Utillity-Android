@@ -102,7 +102,37 @@ class ScooterController(private val app: Application) {
   var speedBytes by mutableStateOf(prefs.getString("speedBytes", "2") ?: "2")
   var speedDiv by mutableStateOf(prefs.getString("speedDiv", "10") ?: "10")
 
-  var limitValue by mutableStateOf(prefs.getInt("limitValue", 22).coerceIn(SPEED_MIN, SPEED_MAX))
+  var telemetry by mutableStateOf(ScooterTelemetry())
+    private set
+  var demoTelemetry by mutableStateOf(false)
+    private set
+
+  var voltCmd by mutableStateOf(prefs.getString("voltCmd", "") ?: "")
+  var voltOffset by mutableStateOf(prefs.getString("voltOffset", "5") ?: "5")
+  var voltBytes by mutableStateOf(prefs.getString("voltBytes", "2") ?: "2")
+  var voltDiv by mutableStateOf(prefs.getString("voltDiv", "100") ?: "100")
+  var curCmd by mutableStateOf(prefs.getString("curCmd", "") ?: "")
+  var curOffset by mutableStateOf(prefs.getString("curOffset", "7") ?: "7")
+  var curBytes by mutableStateOf(prefs.getString("curBytes", "2") ?: "2")
+  var curDiv by mutableStateOf(prefs.getString("curDiv", "100") ?: "100")
+  var curSigned by mutableStateOf(prefs.getBoolean("curSigned", true))
+
+  /** Modell, nach dem sich der km/h-Bereich richtet (zuletzt benutzter Roller). */
+  var model by mutableStateOf(ScooterModels.byId(prefs.getString("lastModelId", null)) ?: ScooterModels.generic)
+    private set
+  /** Gespeichertes Modell des gerade verbundenen Geräts, null wenn unbekannt. */
+  var connectedModel by mutableStateOf<ScooterModel?>(null)
+    private set
+  var needsModelPick by mutableStateOf(false)
+    private set
+  var suggestedModel by mutableStateOf<ScooterModel?>(null)
+    private set
+  var savedScooters by mutableStateOf(loadSavedScooters())
+    private set
+  var connectedAddress by mutableStateOf<String?>(null)
+    private set
+
+  var limitValue by mutableStateOf(prefs.getInt("limitValue", 22).coerceIn(model.minKmh, model.maxKmh))
     private set
   var lastSentLimit by mutableStateOf<Int?>(null)
     private set
@@ -113,7 +143,7 @@ class ScooterController(private val app: Application) {
 
   var idleTimeoutSec by mutableStateOf(prefs.getInt("idleTimeoutSec", 25).coerceIn(1, 120))
     private set
-  var autoResetKmh by mutableStateOf(prefs.getInt("autoResetLimitKmh", 22).coerceIn(SPEED_MIN, SPEED_MAX))
+  var autoResetKmh by mutableStateOf(prefs.getInt("autoResetLimitKmh", 22).coerceIn(model.minKmh, model.maxKmh))
     private set
   var rideActive by mutableStateOf(false)
     private set
@@ -170,6 +200,19 @@ class ScooterController(private val app: Application) {
   private val reconnectRunnable = Runnable {
     lastDevice?.let { openGatt(it) }
   }
+  private val demoRunnable = object : Runnable {
+    private var v = 41.2f
+    private var a = 2.0f
+    override fun run() {
+      if (!demoTelemetry) return
+      val rnd = java.util.Random()
+      a = (a + (rnd.nextFloat() - 0.45f) * 2.5f).coerceIn(-3f, 18f)
+      v = (v - a * 0.004f + (rnd.nextFloat() - 0.5f) * 0.1f).coerceIn(33f, 42f)
+      telemetry = ScooterTelemetry(voltageV = v, currentA = a)
+      main.postDelayed(this, 500L)
+    }
+  }
+
   private val watchdog = object : Runnable {
     override fun run() {
       if (rideActive) {
@@ -190,6 +233,103 @@ class ScooterController(private val app: Application) {
   fun toggleLang() {
     lang = if (lang == AppLang.EN) AppLang.DE else AppLang.EN
     prefs.edit().putString("lang", if (lang == AppLang.DE) "de" else "en").apply()
+  }
+
+  private fun loadSavedScooters(): List<SavedScooter> {
+    val addrs = prefs.getStringSet("savedAddrs", emptySet()) ?: emptySet()
+    return addrs.mapNotNull { a ->
+      val id = prefs.getString("model_$a", null) ?: return@mapNotNull null
+      SavedScooter(a, id, prefs.getString("btname_$a", null))
+    }.sortedBy { it.model.fullName }
+  }
+
+  fun savedFor(address: String): SavedScooter? = savedScooters.firstOrNull { it.address == address }
+
+  private fun applyModel(m: ScooterModel) {
+    model = m
+    prefs.edit().putString("lastModelId", m.id).apply()
+    val l = limitValue.coerceIn(m.minKmh, m.maxKmh)
+    if (l != limitValue) {
+      limitValue = l
+      prefs.edit().putInt("limitValue", l).apply()
+    }
+    val r = autoResetKmh.coerceIn(m.minKmh, m.maxKmh)
+    if (r != autoResetKmh) setAutoReset(r)
+  }
+
+  /** Merkt sich, welcher E-Roller hinter dem verbundenen Bluetooth-Gerät steckt. */
+  fun assignModel(m: ScooterModel) {
+    val addr = connectedAddress ?: return
+    val addrs = HashSet(prefs.getStringSet("savedAddrs", emptySet()) ?: emptySet())
+    addrs.add(addr)
+    val edit = prefs.edit()
+      .putStringSet("savedAddrs", addrs)
+      .putString("model_$addr", m.id)
+    val bt = lastDevice?.name
+    if (bt != null) edit.putString("btname_$addr", bt)
+    edit.apply()
+    savedScooters = loadSavedScooters()
+    connectedModel = m
+    needsModelPick = false
+    applyModel(m)
+    log("Saved " + addr + " as " + m.fullName)
+  }
+
+  fun changeModel() {
+    if (connectedAddress != null) needsModelPick = true
+  }
+
+  fun forgetScooter(address: String) {
+    val addrs = HashSet(prefs.getStringSet("savedAddrs", emptySet()) ?: emptySet())
+    addrs.remove(address)
+    prefs.edit()
+      .putStringSet("savedAddrs", addrs)
+      .remove("model_$address")
+      .remove("btname_$address")
+      .apply()
+    savedScooters = loadSavedScooters()
+    if (connectedAddress == address) {
+      connectedModel = null
+      needsModelPick = link == LinkState.CONNECTED
+    }
+    log("Forgot " + address)
+  }
+
+  /** Verbindet direkt mit einem gespeicherten Roller, ohne erst die ganze Liste zu durchsuchen. */
+  fun connectSaved(s: SavedScooter) {
+    if (link != LinkState.OFFLINE && link != LinkState.SCANNING) return
+    if (!hasBtPermissions()) {
+      notice = Notice.NO_PERMISSION
+      return
+    }
+    val adapter = btAdapter
+    if (adapter == null || !adapter.isEnabled) {
+      notice = Notice.BT_OFF
+      return
+    }
+    val dev = try {
+      adapter.getRemoteDevice(s.address)
+    } catch (e: Exception) {
+      log("ERR address: " + e.message)
+      return
+    }
+    if (link == LinkState.SCANNING) {
+      stopScanQuietly()
+      link = LinkState.OFFLINE
+    }
+    connect(found[s.address] ?: FoundDevice(s.address, s.btName, 0, dev))
+  }
+
+  fun setDemo(on: Boolean) {
+    demoTelemetry = on
+    main.removeCallbacks(demoRunnable)
+    if (on) {
+      main.post(demoRunnable)
+      log("Demo telemetry on")
+    } else {
+      telemetry = ScooterTelemetry()
+      log("Demo telemetry off")
+    }
   }
 
   private fun ui(block: () -> Unit) {
@@ -216,7 +356,8 @@ class ScooterController(private val app: Application) {
       publishPending = false
       frames = HashMap(framesBuf)
       logLines = logBuf.toList()
-      devices = found.values.sortedByDescending { it.rssi }
+      val known = savedScooters.map { it.address }.toSet()
+      devices = found.values.sortedWith(compareByDescending<FoundDevice> { it.address in known }.thenByDescending { it.rssi })
     }, 300L)
   }
 
@@ -357,6 +498,9 @@ class ScooterController(private val app: Application) {
     closeGatt()
     resetSession()
     deviceName = d.name ?: d.address
+    connectedAddress = d.address
+    connectedModel = savedFor(d.address)?.model
+    needsModelPick = false
     link = LinkState.CONNECTING
     main.removeCallbacks(connectTimeout)
     main.postDelayed(connectTimeout, 15_000L)
@@ -376,6 +520,7 @@ class ScooterController(private val app: Application) {
     closeGatt()
     resetSession()
     reconnectAttempt = 0
+    needsModelPick = false
     link = LinkState.OFFLINE
     log("Disconnected")
   }
@@ -411,6 +556,7 @@ class ScooterController(private val app: Application) {
     framesBuf.clear()
     frames = emptyMap()
     speedKmh = null
+    if (!demoTelemetry) telemetry = ScooterTelemetry()
     ready = false
     selectedChar = null
     selectedCharKey = null
@@ -571,6 +717,15 @@ class ScooterController(private val app: Application) {
     reconnectAttempt = 0
     ready = selectedChar != null
     link = LinkState.CONNECTED
+    val known = connectedModel
+    if (known != null) {
+      applyModel(known)
+      needsModelPick = false
+      log("Known scooter: " + known.fullName)
+    } else {
+      suggestedModel = ScooterModels.guess(lastDevice?.name)
+      needsModelPick = true
+    }
     if (ready) {
       notice = null
       log("Ready")
@@ -648,7 +803,7 @@ class ScooterController(private val app: Application) {
   }
 
   fun setSpeedLimit(kmh: Int, auto: Boolean = false) {
-    val v = kmh.coerceIn(SPEED_MIN, SPEED_MAX)
+    val v = kmh.coerceIn(model.minKmh, model.maxKmh)
     limitValue = v
     prefs.edit().putInt("limitValue", v).apply()
     val label = if (auto) "auto limit $v km/h" else "limit $v km/h"
@@ -732,6 +887,20 @@ class ScooterController(private val app: Application) {
     framesBuf[cmd] = FrameInfo(intsToHex(frame), prev + 1)
     schedulePublish()
 
+    if (!demoTelemetry) {
+      val vs = parseValueSource(voltCmd, voltOffset, voltBytes, voltDiv, false)
+      val cs = parseValueSource(curCmd, curOffset, curBytes, curDiv, curSigned)
+      val volt = extractValue(frame, vs)
+      val cur = extractValue(frame, cs)
+      if (volt != null || cur != null) {
+        val next = ScooterTelemetry(
+          voltageV = volt?.toFloat() ?: telemetry.voltageV,
+          currentA = cur?.toFloat() ?: telemetry.currentA,
+        )
+        if (next != telemetry) telemetry = next
+      }
+    }
+
     val source = parseSpeedSource(speedCmd, speedOffset, speedBytes, speedDiv)
     val v = extractSpeed(frame, source) ?: return
     if (speedKmh != v) speedKmh = v
@@ -745,6 +914,15 @@ class ScooterController(private val app: Application) {
       .putString("speedOffset", speedOffset)
       .putString("speedBytes", speedBytes)
       .putString("speedDiv", speedDiv)
+      .putString("voltCmd", voltCmd)
+      .putString("voltOffset", voltOffset)
+      .putString("voltBytes", voltBytes)
+      .putString("voltDiv", voltDiv)
+      .putString("curCmd", curCmd)
+      .putString("curOffset", curOffset)
+      .putString("curBytes", curBytes)
+      .putString("curDiv", curDiv)
+      .putBoolean("curSigned", curSigned)
       .apply()
   }
 
@@ -754,7 +932,7 @@ class ScooterController(private val app: Application) {
   }
 
   fun setAutoReset(kmh: Int) {
-    autoResetKmh = kmh.coerceIn(SPEED_MIN, SPEED_MAX)
+    autoResetKmh = kmh.coerceIn(model.minKmh, model.maxKmh)
     prefs.edit().putInt("autoResetLimitKmh", autoResetKmh).apply()
   }
 

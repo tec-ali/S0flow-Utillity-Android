@@ -50,6 +50,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
@@ -74,7 +75,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 enum class Page {
-  HOME, CONNECTION, COP, MODES, SCOOTER, SOURCE, FRAMES, HEX, LOG, DESIGN, CREDITS;
+  HOME, CONNECTION, COP, MODES, CODES, SCOOTER, SOURCE, FRAMES, HEX, LOG, DESIGN, CREDITS;
 
   val icon: ImageVector
     get() = when (this) {
@@ -82,6 +83,7 @@ enum class Page {
       CONNECTION -> Icons.Filled.Search
       COP -> Icons.Filled.LocationOn
       MODES -> Icons.Filled.Settings
+      CODES -> Icons.Filled.Menu
       SCOOTER -> Icons.Filled.Lock
       SOURCE -> Icons.Filled.Build
       FRAMES -> Icons.Filled.Info
@@ -96,8 +98,9 @@ enum class Page {
     CONNECTION -> tr(de, "Connection", "Verbindung")
     COP -> "Cop Mode"
     MODES -> tr(de, "Ride mode", "Fahrmodus")
+    CODES -> tr(de, "km/h codes", "km/h-Codes")
     SCOOTER -> "Scooter"
-    SOURCE -> tr(de, "Speed source", "Tempoquelle")
+    SOURCE -> tr(de, "Data sources", "Datenquellen")
     FRAMES -> "Live Frames"
     HEX -> tr(de, "Hex command", "Hex-Befehl")
     LOG -> "Log"
@@ -230,6 +233,7 @@ fun MainScreen(ctrl: ScooterController, theme: ThemeStore) {
             Page.CONNECTION -> ConnectionPage(ctrl, de, onScan)
             Page.COP -> CopPage(ctrl, de, onStartRide)
             Page.MODES -> ModesPage(ctrl, de)
+            Page.CODES -> CodesPage(ctrl, de)
             Page.SCOOTER -> ScooterPage(ctrl, de)
             Page.SOURCE -> SourcePage(ctrl, de)
             Page.FRAMES -> FramesPage(ctrl, de)

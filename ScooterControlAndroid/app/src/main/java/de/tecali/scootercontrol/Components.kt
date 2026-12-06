@@ -551,9 +551,10 @@ fun SpeedGauge(
   limit: Int,
   live: Boolean,
   modifier: Modifier = Modifier,
+  gaugeMax: Float = GAUGE_MAX,
 ) {
   val pal = LocalPalette.current
-  val target = ((speed ?: 0.0).toFloat() / GAUGE_MAX).coerceIn(0f, 1f)
+  val target = ((speed ?: 0.0).toFloat() / gaugeMax).coerceIn(0f, 1f)
   val frac by animateFloatAsState(
     targetValue = target,
     animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow),
@@ -657,7 +658,7 @@ fun SpeedGauge(
         size = arcSize,
         style = Stroke(width = stroke, cap = StrokeCap.Round),
       )
-      val limitAngle = startAngle + sweep * (limit / GAUGE_MAX).coerceIn(0f, 1f)
+      val limitAngle = startAngle + sweep * (limit / gaugeMax).coerceIn(0f, 1f)
       drawLine(
         color = pal.text,
         start = point(limitAngle, radius - stroke * 0.95f),

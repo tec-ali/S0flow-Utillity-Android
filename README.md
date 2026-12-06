@@ -1,26 +1,26 @@
 # S0flow-Utillity-Android
-🛴 ScooterControl (SCOOTER_CTRL)
-A SwiftUI and CoreBluetooth control app for iOS with a dark neon terminal aesthetic—built, packaged, and automatically versioned via GitHub Actions.
+⚡ Scooter Control is a modern Android app (built with Jetpack Compose) for connecting to, monitoring, and controlling e-scooters via Bluetooth. It features smooth animations, customizable themes, a slide-out navigation drawer, guided onboarding, and dedicated views for rides, limits, and diagnostics.
 
 ✨ Features
-🎨 Neon Terminal UI & Custom App Icon: Dark theme with scanlines, glowing blue accents, a speedometer-style SpeedGauge, and an auto-generated 1024x1024 app icon (tools/make_icon.py).
+🏠 Dashboard: Quick overview of your scooter's current status and key controls.
 
-📡 BLE Scanner & Connection Management: Scans for Bluetooth LE devices, displays RSSI signal strength (dBm), lets you toggle unnamed devices, and connects to your scooter.
+🔵 Bluetooth Connection: Easy scanning and one-tap connection with proper runtime permission handling.
 
-🔧 Characteristic Selection: Automatically picks a writable characteristic (write / writeWithoutResponse), enables notify/indicate, and lets you switch manually if needed.
+🚨 Cop Mode: Automatically resets the speed limit when you come to a stop — optionally even in the background.
 
-⚡ Live Speed Readout (km/h): Parses incoming D5 telemetry frames (CMD 1D, 2 bytes big-endian starting at byte index 5, divided by 10) as well as D7 frames in real time.
+🎛️ Ride Modes & Scooter Controls: Quick access to ride modes, speed limits, and scooter settings.
 
-⚙️ Configurable Speed Source: Custom inputs for CMD, byte offset, byte count (1 or 2), and divisor, persisted via UserDefaults.
+🧭 Speed Source: Flexible selection and configuration of the speed source.
 
-🎚️ Speed Limit Slider (8–30 km/h): Smooth swipe slider with haptic feedback (UISelectionFeedbackGenerator) that sends the calculated D7 07 A9 ... frame with checksum on release.
+📡 Live Frames & Hex Commands: Inspect live telemetry frames and send custom hex commands.
 
-⏱️ 10-Second Idle Auto-Reset: Automatically resets the speed limit back to 22 km/h during an active ride after 10 seconds without movement.
+📋 Log: Event and command log for connection updates, state changes, and debugging.
 
-🛡️ Cop Detection Ride & Background Mode: Pressing Start Cop Detection Ride activates movement tracking (BLE speed + GPS/location via CoreLocation) and background execution (bluetooth-central, location, and background task)—staying in standby until started.
+🎨 Design & Themes: Customizable accent colors plus light and dark modes with smooth transitions.
 
-🕹️ Ride & Device Controls: Quick buttons for Power mode (Eco, Normal, Sport, Mode 4–Mode -), Bluetooth on/off, and Lock/Unlock.
+🌍 Bilingual (EN / DE): Switch seamlessly between English and German.
 
-🧪 Custom Hex & Live Log: Sends custom hex payloads and logs TX, RX, and status events (with a Clear button).
+🚀 Onboarding & Credits: Language selection, intro slides, a one-time website notice (tecali.de), and credits by tec-Ali.
 
-🚀 Automated GitHub Actions Build & Release: Generates the Xcode project with xcodegen, bumps CFBundleShortVersionString and CFBundleVersion from github.run_number (1.0.<Run-Number>), builds an unsigned .ipa, and uploads it as both an artifact and a GitHub Release.
+💡 Short Description 
+⚡ Android Jetpack Compose app to connect, monitor, and control e-scooters via Bluetooth with Cop Mode, live frames, hex commands, themes, and EN/DE support.

@@ -1,6 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Scooter Control</string>
-    <string name="notif_channel_name">Scooter Cop Detection</string>
-    <string name="notif_title">Scooter Cop Detection Ride</string>
-    <string name="notif_text">Background BLE &amp; location tracking active</string>
+    <string name="notif_channel_name">Cop Detection Ride</string>
+    <string name="notif_title">Cop Detection Ride active</string>
+    <string name="notif_text">Watching movement and resetting the speed limit when you stop.</string>
+    <string name="notif_stop">Stop</string>
 </resources>

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Scooter Control</string>
+    <string name="notif_channel_name">Cop-Detection-Fahrt</string>
+    <string name="notif_title">Cop-Detection-Fahrt aktiv</string>
+    <string name="notif_text">Bewegung wird überwacht, beim Stehenbleiben wird das Tempolimit zurückgesetzt.</string>
+    <string name="notif_stop">Beenden</string>
+</resources>

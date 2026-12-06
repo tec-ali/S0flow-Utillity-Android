@@ -69,16 +69,26 @@ jobs:
             if [ "$rc" -eq 0 ]; then
               exit 0
             fi
-            if grep -qE "429|Too Many Requests" "$log_file" && [ "$attempt" -lt "$max_attempts" ]; then
-              sleep_sec=$((attempt * 20))
-              echo "HTTP 429 erkannt – Versuch ${attempt}/${max_attempts} fehlgeschlagen, warte ${sleep_sec}s..."
-              sleep "$sleep_sec"
-              attempt=$((attempt + 1))
-            else
-              echo "=== FEHLERZUSAMMENFASSUNG ==="
-              grep -E "^(e:|FAILURE:|Caused by:|Execution failed)" "$log_file" | tail -n 30 || true
-              exit "$rc"
+            if grep -qE "429|Too Many Requests" "$log_file"; then
+              echo "429 erkannt – teste Offline-Build mit gecachten Abhängigkeiten..."
+              set +e
+              ./gradlew assembleDebug --offline --no-daemon --console=plain 2>&1 | tee -a "$log_file"
+              offline_rc=${PIPESTATUS[0]}
+              set -e
+              if [ "$offline_rc" -eq 0 ]; then
+                exit 0
+              fi
+              if [ "$attempt" -lt "$max_attempts" ]; then
+                sleep_sec=$((attempt * 20))
+                echo "Versuch ${attempt}/${max_attempts} fehlgeschlagen – warte ${sleep_sec}s..."
+                sleep "$sleep_sec"
+                attempt=$((attempt + 1))
+                continue
+              fi
             fi
+            echo "=== FEHLERZUSAMMENFASSUNG ==="
+            grep -E "^(e:|FAILURE:|Caused by:|Execution failed)" "$log_file" | tail -n 35 || true
+            exit "$rc"
           done
 
       - name: Collect APK

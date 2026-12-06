@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -476,17 +477,98 @@ private fun TelemetryCard(ctrl: ScooterController, de: Boolean) {
   val p = LocalPalette.current
   val t = ctrl.telemetry
   Card(title = tr(de, "Battery & power", "Akku & Leistung") + if (ctrl.demoTelemetry) " · DEMO" else "") {
+    BatteryBar(de, t.batteryPct)
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
       TeleTile(tr(de, "Voltage", "Spannung"), TelemetryFormatter.voltage(t), Modifier.weight(1f))
       TeleTile(tr(de, "Current", "Strom"), TelemetryFormatter.current(t), Modifier.weight(1f))
       TeleTile(tr(de, "Power", "Leistung"), TelemetryFormatter.power(t), Modifier.weight(1f))
     }
-    if (ctrl.voltCmd.isBlank() && ctrl.curCmd.isBlank() && !ctrl.demoTelemetry) {
+    if (ctrl.voltCmd.isBlank() && ctrl.curCmd.isBlank() && ctrl.batCmd.isBlank() && !ctrl.demoTelemetry) {
       TText(
         tr(de, "Set up voltage and current under Data sources.", "Spannung und Strom unter Datenquellen einrichten."),
         size = 12,
         color = p.sub,
       )
+    }
+  }
+}
+
+@Composable
+private fun BatteryBar(de: Boolean, pct: Int?) {
+  val p = LocalPalette.current
+  val low = (pct ?: 100) <= 15
+  val color = if (pct == null) p.sub else if (low) p.warn else p.a
+  val frac by animateFloatAsState(
+    (pct ?: 0) / 100f,
+    spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessLow),
+    label = "battery",
+  )
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+      TText("🔋", size = 20)
+      TText(tr(de, "Battery", "Akku"), modifier = Modifier.weight(1f), size = 14, color = p.sub)
+      TText(TelemetryFormatter.battery(ScooterTelemetry(batteryPct = pct)), size = 22, weight = FontWeight.Bold, color = if (pct == null) p.sub else p.text)
+    }
+    Box(
+      modifier = Modifier
+        .fillMaxWidth()
+        .height(10.dp)
+        .clip(RoundedCornerShape(5.dp))
+        .background(p.raised),
+    ) {
+      Box(
+        modifier = Modifier
+          .fillMaxWidth(frac.coerceIn(0f, 1f))
+          .height(10.dp)
+          .clip(RoundedCornerShape(5.dp))
+          .background(color),
+      )
+    }
+  }
+}
+
+@Composable
+private fun CandidateList(de: Boolean, list: List<ValueCandidate>, unit: String, frameCount: Int, onApply: (ValueCandidate) -> Unit) {
+  val p = LocalPalette.current
+  Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    if (frameCount < 3) {
+      TText(
+        tr(de, "Not enough data yet. Wait a few seconds while connected and try again.", "Noch zu wenig Daten. Ein paar Sekunden verbunden bleiben und nochmal suchen."),
+        size = 13,
+        color = p.warn,
+      )
+    } else if (list.isEmpty()) {
+      TText(
+        tr(
+          de,
+          "Nothing found. Check Live Frames whether the scooter sends data, or enter the values by hand.",
+          "Nichts gefunden. Prüfe unter Live Frames, ob der Roller Daten sendet, oder trage die Werte von Hand ein.",
+        ),
+        size = 13,
+        color = p.warn,
+      )
+    } else {
+      TText(tr(de, "${list.size} found. Tap the one that fits:", "${list.size} gefunden. Tippe den passenden an:"), size = 13, color = p.sub)
+      for (c in list.take(12)) {
+        Pressable(onClick = { onApply(c) }, modifier = Modifier.fillMaxWidth()) {
+          Row(
+            modifier = Modifier
+              .fillMaxWidth()
+              .clip(RoundedCornerShape(12.dp))
+              .background(p.raised)
+              .padding(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+          ) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+              TText(fmt1(c.value) + " " + unit, size = 17, weight = FontWeight.Bold)
+              TText("CMD ${c.cmdHex} · Offset ${c.offset} · ${c.bytes} Byte · ÷${c.divText}", size = 12, color = p.sub, maxLines = 1)
+              TText(fmt1(c.minValue) + " … " + fmt1(c.maxValue) + " " + unit, size = 11, color = p.sub)
+            }
+            TText(tr(de, "Use", "Übernehmen"), size = 14, weight = FontWeight.SemiBold, color = p.a)
+          }
+        }
+      }
     }
   }
 }
@@ -711,7 +793,8 @@ fun ScooterPage(ctrl: ScooterController, de: Boolean) {
 fun SourcePage(ctrl: ScooterController, de: Boolean) {
   val p = LocalPalette.current
   var saved by remember { mutableStateOf(false) }
-  var candidates by remember { mutableStateOf<List<VoltCandidate>?>(null) }
+  var voltFound by remember { mutableStateOf<List<ValueCandidate>?>(null) }
+  var curFound by remember { mutableStateOf<List<ValueCandidate>?>(null) }
   PageColumn {
     Reveal(0) {
       Card {
@@ -761,34 +844,27 @@ fun SourcePage(ctrl: ScooterController, de: Boolean) {
           Field(tr(de, "Divisor", "Teiler"), ctrl.voltDiv, { v -> ctrl.voltDiv = v.filter { c -> c.isDigit() || c == '.' || c == ',' }.take(6); saved = false }, Modifier.weight(1f), KeyboardType.Decimal)
         }
         InfoRow(tr(de, "Read now", "Aktuell gelesen"), TelemetryFormatter.voltage(ctrl.telemetry))
-        Btn(
-          tr(de, "Find voltage automatically", "Volt automatisch suchen"),
-          { candidates = ctrl.voltageCandidates() },
-          icon = Icons.Filled.Search,
-          enabled = ctrl.frames.isNotEmpty(),
+        TText(
+          tr(
+            de,
+            "Connect, wait a few seconds with the scooter switched on, then search. Pick the value that matches your battery (about 36–42 V for 36 V, 44–54 V for 48 V).",
+            "Verbinden, ein paar Sekunden mit eingeschaltetem Roller warten, dann suchen. Nimm den Wert, der zu deinem Akku passt (ca. 36–42 V bei 36 V, 44–54 V bei 48 V).",
+          ),
+          size = 12,
+          color = p.sub,
         )
-        if (ctrl.frames.isEmpty()) {
-          TText(tr(de, "Connect and turn the scooter on first, frames are needed.", "Erst verbinden und Scooter einschalten, es werden Frames gebraucht."), size = 12, color = p.sub)
-        }
-        val list = candidates
-        if (list != null) {
-          if (list.isEmpty()) {
-            TText(tr(de, "Nothing found that looks like 20–60 V.", "Nichts gefunden, das nach 20–60 V aussieht."), size = 13, color = p.warn)
-          } else {
-            TText(
-              tr(de, "Pick the value that matches your battery (fully charged 36 V pack ≈ 42 V, 48 V pack ≈ 54.6 V):", "Wähle den Wert, der zu deinem Akku passt (voller 36-V-Akku ≈ 42 V, 48-V-Akku ≈ 54,6 V):"),
-              size = 13,
-              color = p.sub,
-            )
-            for (c in list) {
-              Btn(
-                String.format(java.util.Locale.US, "%.1f V", c.value) + "  ·  CMD " + byteHex(c.cmd) + "  Offset " + c.offset + "  ÷" + c.div,
-                {
-                  ctrl.useVoltageCandidate(c)
-                  candidates = null
-                },
-              )
-            }
+        Btn(
+          tr(de, "Find voltage automatically", "Spannung automatisch finden"),
+          { voltFound = ctrl.voltageCandidates() },
+          icon = Icons.Filled.Search,
+          enabled = ctrl.link == LinkState.CONNECTED,
+        )
+        val vf = voltFound
+        if (vf != null) {
+          CandidateList(de, vf, "V", ctrl.recentFrameCount) { c ->
+            ctrl.applyVoltage(c)
+            voltFound = null
+            saved = true
           }
         }
       }
@@ -813,6 +889,29 @@ fun SourcePage(ctrl: ScooterController, de: Boolean) {
         )
         InfoRow(tr(de, "Read now", "Aktuell gelesen"), TelemetryFormatter.current(ctrl.telemetry))
         InfoRow(tr(de, "Power (V × A)", "Leistung (V × A)"), TelemetryFormatter.power(ctrl.telemetry))
+        TText(
+          tr(
+            de,
+            "Current only shows up while it changes: put the scooter on its stand (wheel in the air), give some throttle for a few seconds, then search.",
+            "Strom erkennt man nur, wenn er sich ändert: Roller aufbocken (Rad in der Luft), ein paar Sekunden Gas geben, dann suchen.",
+          ),
+          size = 12,
+          color = p.sub,
+        )
+        Btn(
+          tr(de, "Find current automatically", "Strom automatisch finden"),
+          { curFound = ctrl.currentCandidates() },
+          icon = Icons.Filled.Search,
+          enabled = ctrl.link == LinkState.CONNECTED,
+        )
+        val cf = curFound
+        if (cf != null) {
+          CandidateList(de, cf, "A", ctrl.recentFrameCount) { c ->
+            ctrl.applyCurrent(c)
+            curFound = null
+            saved = true
+          }
+        }
         Btn(
           if (saved) tr(de, "Saved", "Gespeichert") else tr(de, "Save", "Speichern"),
           {
@@ -825,9 +924,32 @@ fun SourcePage(ctrl: ScooterController, de: Boolean) {
       }
     }
     Reveal(3) {
+      Card(title = tr(de, "Battery (%)", "Akku (%)")) {
+        TText(
+          tr(de, "One byte, value is the charge in percent. Leave CMD empty to switch it off.", "Ein Byte, der Wert ist direkt der Ladestand in Prozent. CMD leer lassen zum Abschalten."),
+          size = 13,
+          color = p.sub,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+          Field("CMD (hex)", ctrl.batCmd, { v -> ctrl.batCmd = v.filter { c -> c.isLetterOrDigit() }.take(2); saved = false }, Modifier.weight(1f))
+          Field("Offset", ctrl.batOffset, { v -> ctrl.batOffset = v.filter { c -> c.isDigit() }.take(2); saved = false }, Modifier.weight(1f), KeyboardType.Number)
+        }
+        InfoRow(tr(de, "Read now", "Aktuell gelesen"), TelemetryFormatter.battery(ctrl.telemetry))
+        Btn(
+          if (saved) tr(de, "Saved", "Gespeichert") else tr(de, "Save", "Speichern"),
+          {
+            ctrl.saveSpeedSource()
+            saved = true
+          },
+          icon = if (saved) Icons.Filled.Check else null,
+          primary = true,
+        )
+      }
+    }
+    Reveal(4) {
       Card(title = tr(de, "Test data", "Testdaten")) {
         TText(
-          tr(de, "Shows simulated voltage and current so you can test the display without a scooter.", "Zeigt simulierte Spannung und Strom, damit du die Anzeige ohne Scooter testen kannst."),
+          tr(de, "Shows simulated voltage, current and battery so you can test the display without a scooter.", "Zeigt simulierte Spannung, Strom und Akku, damit du die Anzeige ohne Scooter testen kannst."),
           size = 13,
           color = p.sub,
         )
